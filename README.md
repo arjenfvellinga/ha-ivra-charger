@@ -30,8 +30,8 @@ is connected, Home Assistant can't read it, and the other way around.
 | Charge curve (attributes: curve voltages) | General information | Gel-combicurve |
 | Cable compensation | General information | 20 mΩ |
 | Hours charging, Cycles started / completed / interrupted, Charged Ah, Deep discharges, Contact problems | Charge history | 118.23 h, 12 / 11 / 1, 272 Ah, 0, 0 |
-| Last cycle time, capacity, state, voltage, current, error; Charger temperature; U-PWM | Cycle #1 | 304 min, 20 Ah, Absorption charge, 28.8 V, 1.1 A, 0, 36 °C, 54 % |
-| Last cycle completed / deep discharge / contact problem (binary) | Cycle #1 | off / off / off |
+| Last cycle time, capacity, state, voltage, current, error; Charger temperature; U-PWM | Cycle details | 304 min, 20 Ah, Absorption charge, 28.8 V, 1.1 A, 0, 36 °C, 54 % |
+| Last cycle completed / deep discharge / contact problem (binary) | Cycle details | off / off / off |
 
 *Cycles started* has a `history` attribute with the 20 newest cycles.
 
