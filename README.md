@@ -23,6 +23,10 @@ within reach of Home Assistant's Bluetooth adapter or an ESPHome Bluetooth proxy
 The charger accepts only one Bluetooth connection at a time. While the phone app
 is connected, Home Assistant can't read it, and the other way around.
 
+If a poll fails (out of range, the app is connected, a Bluetooth hiccup), the
+entities keep their last values. They only become unavailable after 4 failed
+polls in a row, about 4 minutes.
+
 ## Entities
 
 | Entity | App screen | Example |

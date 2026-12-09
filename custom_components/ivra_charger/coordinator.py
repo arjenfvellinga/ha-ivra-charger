@@ -13,7 +13,13 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DOMAIN, FULL_REFRESH_INTERVAL, LOGGER, UPDATE_INTERVAL
+from .const import (
+    ALLOWED_FAILED_POLLS,
+    DOMAIN,
+    FULL_REFRESH_INTERVAL,
+    LOGGER,
+    UPDATE_INTERVAL,
+)
 from .protocol import (
     NUS_RX_CHAR_UUID,
     NUS_TX_CHAR_UUID,
@@ -41,8 +47,32 @@ class IvraCoordinator(DataUpdateCoordinator[ChargerData]):
         assert entry.unique_id is not None
         self.address: str = entry.unique_id
         self._last_full_read = 0.0
+        self._failed_polls = 0
 
     async def _async_update_data(self) -> ChargerData:
+        """Poll, but ride out short Bluetooth hiccups.
+
+        After a failed poll the last values are kept, so the entities stay
+        available. Only after more than ALLOWED_FAILED_POLLS failures in a row
+        does the failure go through and the entities become unavailable.
+        """
+        try:
+            data = await self._poll()
+        except UpdateFailed as err:
+            self._failed_polls += 1
+            if self.data is not None and self._failed_polls <= ALLOWED_FAILED_POLLS:
+                LOGGER.debug(
+                    "Poll failed (%s of %s allowed), keeping last values: %s",
+                    self._failed_polls,
+                    ALLOWED_FAILED_POLLS,
+                    err,
+                )
+                return self.data
+            raise
+        self._failed_polls = 0
+        return data
+
+    async def _poll(self) -> ChargerData:
         ble_device = bluetooth.async_ble_device_from_address(
             self.hass, self.address, connectable=True
         )

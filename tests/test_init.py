@@ -8,6 +8,7 @@ import time
 from unittest.mock import patch
 
 from bleak.backends.device import BLEDevice
+from bleak.exc import BleakError
 from bleak.backends.scanner import AdvertisementData
 from habluetooth import BluetoothServiceInfoBleak
 import pytest
@@ -18,7 +19,7 @@ from homeassistant.const import CONF_ADDRESS
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from custom_components.ivra_charger.const import DOMAIN
+from custom_components.ivra_charger.const import ALLOWED_FAILED_POLLS, DOMAIN
 from custom_components.ivra_charger.protocol import NUS_SERVICE_UUID, NUS_TX_CHAR_UUID
 
 from .test_protocol import _load_capture, _screenshot_meas_index
@@ -242,3 +243,49 @@ async def test_setup_retries_when_out_of_range(hass: HomeAssistant) -> None:
         await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+async def test_short_outage_keeps_last_values(hass: HomeAssistant) -> None:
+    """A few failed polls keep the values; only a longer outage blanks the device."""
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=ADDRESS, title="Charger 26177600003")
+    entry.add_to_hass(hass)
+    client = FakeBleakClient()
+    coordinator_mod = "custom_components.ivra_charger.coordinator"
+    voltage = "sensor.charger_26177600003_voltage"
+
+    with (
+        patch(
+            f"{coordinator_mod}.bluetooth.async_ble_device_from_address",
+            return_value=BLEDevice(ADDRESS, NAME, None),
+        ),
+        patch(f"{coordinator_mod}.establish_connection") as connect,
+    ):
+        connect.return_value = client
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+        coordinator = entry.runtime_data
+        assert hass.states.get(voltage).state == "27.749"
+
+        connect.side_effect = BleakError("out of range")
+        for _ in range(ALLOWED_FAILED_POLLS):
+            await coordinator.async_refresh()
+            await hass.async_block_till_done()
+            assert hass.states.get(voltage).state == "27.749"
+
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(voltage).state == "unavailable"
+        assert hass.states.get("binary_sensor.charger_26177600003_charging").state == "unavailable"
+
+        # Back in range: values return and the failure count starts over.
+        connect.side_effect = None
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(voltage).state == "27.749"
+
+        connect.side_effect = BleakError("hiccup")
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert hass.states.get(voltage).state == "27.749"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
