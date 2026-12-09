@@ -10,7 +10,7 @@ Only the commands the official app sends to *read* data are used. Commands
 ending in ``=`` (``SN=``, ``CABLE=``, ``REDUCE=``) are settings queried with an
 empty value; this module never sends a value after the ``=``.
 
-Reverse engineered from a btsnoop capture of the official app:
+Reverse engineered from btsnoop captures of the official app:
 
     SN=          -> sn=26177600003_____,3
     SW:          -> sw:c-Go2 V1.20 Mar 27 2025
@@ -20,10 +20,13 @@ Reverse engineered from a btsnoop capture of the official app:
     REDUCE=      -> reduce=2
     NR_CYCLES:   -> nr_cycles:0,12
     CYCLES:0,12  -> cycles:0,12 followed by cy:<idx>,...*CS lines
+    MEAS:        -> meas:27.749,10.080,20,2,0,1,0.01,637,1100,0,0,1,1,0,0*1A
+                    (the app's Realtime tab sends this about once a second)
 
-``cu`` and ``cy`` lines carry an NMEA style checksum: the XOR of every byte
-between the ``:`` and the ``*``, as two hex digits. Lines can get corrupted in
-transit (the capture contains one), so they are validated and re-requested.
+``cu``, ``cy`` and ``meas`` lines carry an NMEA style checksum: the XOR of
+every byte between the ``:`` and the ``*``, as two hex digits. Long replies are
+split over several notifications. Lines that fail the checksum are requested
+again.
 """
 
 from __future__ import annotations
@@ -46,11 +49,18 @@ NUS_TX_CHAR_UUID = "6e400003-b5a3-f393-e0a9-e50e24dcca9e"  # charger notifies he
 _NAME_RE = re.compile(r"^(?P<serial>\d{6,})_*(?P<date>\d{4})$")
 _HW_RE = re.compile(r"^(?P<voltage>\d+)V(?P<current>\d+)A$")
 
-# Cycle states seen in the capture, as labelled by the app. Others are unknown.
-CYCLE_STATES: dict[int, str] = {
+# Charge states, as labelled by the app. Used by both cy and meas lines.
+# 0 is what the charger reports with no battery connected (no app label seen).
+CHARGE_STATES: dict[int, str] = {
+    0: "Not charging",
+    2: "Bulk charge",
     3: "Absorption charge",
     4: "Post charge",
 }
+
+
+def charge_state_name(code: int) -> str:
+    return CHARGE_STATES.get(code, f"Unknown ({code})")
 
 # Curve names seen in the app, keyed by the curve code (2nd field of a cu line).
 CURVE_NAMES: dict[int, str] = {
@@ -150,7 +160,7 @@ class ChargeCycle:
 
     @property
     def state(self) -> str:
-        return CYCLE_STATES.get(self.state_code, f"Unknown ({self.state_code})")
+        return charge_state_name(self.state_code)
 
     @classmethod
     def from_fields(cls, fields: list[str]) -> ChargeCycle | None:
@@ -192,9 +202,53 @@ class ChargeCycle:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class Measurement:
+    """Live values (``meas`` line), as on the app's Realtime tab.
+
+    Fields 7-14 are not understood yet and kept in ``raw``. The fan voltage and
+    fan RPM the app shows are among them (they were 0 in the capture).
+    """
+
+    voltage: float
+    current: float
+    temperature: int
+    state_code: int
+    error: int
+    charge_time_minutes: int
+    charged_ah: float
+    raw: tuple[str, ...]
+
+    @property
+    def state(self) -> str:
+        return charge_state_name(self.state_code)
+
+    @property
+    def charging(self) -> bool:
+        return self.state_code != 0
+
+    @classmethod
+    def from_fields(cls, fields: list[str]) -> Measurement | None:
+        if len(fields) < 7:
+            return None
+        try:
+            return cls(
+                voltage=float(fields[0]),
+                current=float(fields[1]),
+                temperature=int(fields[2]),
+                state_code=int(fields[3]),
+                error=int(fields[4]),
+                charge_time_minutes=int(fields[5]),
+                charged_ah=float(fields[6]),
+                raw=tuple(fields),
+            )
+        except ValueError:
+            return None
+
+
 @dataclass(slots=True)
 class ChargerData:
-    """Everything read from the charger in one session."""
+    """Everything read from the charger."""
 
     serial: str
     firmware: str
@@ -205,8 +259,9 @@ class ChargerData:
     curves: dict[int, ChargeCurve] = field(default_factory=dict)
     cable_compensation: int | None = None
     current_reduction: int | None = None
-    cycle_count: int = 0
+    cycle_range: tuple[int, int] = (0, 0)
     cycles: list[ChargeCycle] = field(default_factory=list)
+    measurement: Measurement | None = None
 
     @property
     def model(self) -> str:
@@ -287,6 +342,8 @@ class ChargerSession:
         self, command: str, done: Callable[[list[str]], bool]
     ) -> list[str]:
         """Send a command and collect lines until ``done`` or the line flow stops."""
+        # Drop leftovers of an earlier reply so they can't mix with this one.
+        self._buffer.clear()
         while not self._lines.empty():
             stale = self._lines.get_nowait()
             _LOGGER.debug("Discarding stale line %r", stale)
@@ -341,17 +398,20 @@ class ChargerSession:
                 break
         return active, curves
 
-    async def read_cycles(self) -> tuple[int, list[ChargeCycle]]:
-        """Return (number of cycles, cycles newest first).
+    async def read_cycle_range(self) -> tuple[int, int]:
+        """Return the range of stored cycles, e.g. (0, 12)."""
+        first, _, last = (await self._query("NR_CYCLES:", "nr_cycles:")).partition(",")
+        return int(first), int(last)
+
+    async def read_cycles(self, start: int, end: int) -> list[ChargeCycle]:
+        """Return the stored cycles, newest first.
 
         Lines that fail their checksum are requested again; valid lines from
         every attempt are merged.
         """
-        first, _, last = (await self._query("NR_CYCLES:", "nr_cycles:")).partition(",")
-        start, end = int(first), int(last)
         wanted = set(range(start, end))
         if not wanted:
-            return 0, []
+            return []
 
         cycles: dict[int, ChargeCycle] = {}
         command = f"CYCLES:{start},{end}"
@@ -372,10 +432,25 @@ class ChargerSession:
         missing = wanted - cycles.keys()
         if missing:
             raise ProtocolError(f"Could not read cycles {sorted(missing)}")
-        return end - start, [cycles[i] for i in sorted(wanted)]
+        return [cycles[i] for i in sorted(wanted)]
 
-    async def read_all(self) -> ChargerData:
-        """Read everything the app shows."""
+    async def read_measurement(self) -> Measurement:
+        """Read the live values (the app's Realtime tab)."""
+        for attempt in range(ATTEMPTS):
+            lines = await self._exchange(
+                "MEAS:", lambda got: any(line.startswith("meas:") for line in got)
+            )
+            for line in lines:
+                if (fields := parse_checked_line(line, "meas")) and (
+                    measurement := Measurement.from_fields(fields)
+                ):
+                    return measurement
+                if line.startswith("meas:"):
+                    _LOGGER.debug("Invalid meas line (attempt %s): %r", attempt + 1, line)
+        raise ProtocolError("No valid answer to 'MEAS:'")
+
+    async def read_info(self) -> ChargerData:
+        """Read the device information and settings (General information tab)."""
         serial_raw = await self._query("SN=", "sn=")
         firmware = await self._query("SW:", "sw:")
         hardware = await self._query("HW:", "hw:")
@@ -390,5 +465,12 @@ class ChargerSession:
         data.active_curve_index, data.curves = await self.read_curves()
         data.cable_compensation = int(await self._query("CABLE=", "cable="))
         data.current_reduction = int(await self._query("REDUCE=", "reduce="))
-        data.cycle_count, data.cycles = await self.read_cycles()
+        return data
+
+    async def read_all(self) -> ChargerData:
+        """Read everything the app shows."""
+        data = await self.read_info()
+        data.cycle_range = await self.read_cycle_range()
+        data.cycles = await self.read_cycles(*data.cycle_range)
+        data.measurement = await self.read_measurement()
         return data

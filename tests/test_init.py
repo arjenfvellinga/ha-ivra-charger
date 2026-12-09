@@ -21,7 +21,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from custom_components.ivra_charger.const import DOMAIN
 from custom_components.ivra_charger.protocol import NUS_SERVICE_UUID, NUS_TX_CHAR_UUID
 
-from .test_protocol import REPAIRED, CORRUPTED, _recorded_replies
+from .test_protocol import _load_capture, _screenshot_meas_index
 
 ADDRESS = "C9:CC:D0:09:D2:0F"
 NAME = "26177600003_____2412"
@@ -59,7 +59,8 @@ class FakeBleakClient:
     """Stands in for the connected charger, answering with the recorded replies."""
 
     def __init__(self) -> None:
-        self.replies = _recorded_replies()
+        self.replies, self.meas = _load_capture()
+        self.meas_index = _screenshot_meas_index()
         self.notify: Callable[[object, bytearray], None] | None = None
         self.written: list[bytes] = []
         self.disconnected = False
@@ -70,7 +71,11 @@ class FakeBleakClient:
 
     async def write_gatt_char(self, char: str, data: bytes, response: bool) -> None:
         self.written.append(data)
-        reply = self.replies[data.decode().rstrip("\r")].replace(CORRUPTED, REPAIRED)
+        command = data.decode().rstrip("\r")
+        if command == "MEAS:":
+            reply = self.meas[self.meas_index]
+        else:
+            reply = self.replies[command]
         loop = asyncio.get_running_loop()
         for i in range(0, len(reply), 20):
             loop.call_soon(self.notify, None, bytearray(reply[i : i + 20]))
@@ -162,9 +167,17 @@ async def test_setup_creates_entities(hass: HomeAssistant) -> None:
     # Read-only: only the app's query commands were sent.
     commands = [d.decode().removesuffix("\r") for d in client.written]
     assert all("=" not in c or c.endswith("=") for c in commands)
-    assert set(commands) <= set(_recorded_replies())
+    assert set(commands) <= set(client.replies)
 
     expected = {
+        "sensor.charger_26177600003_charge_state": "Bulk charge",
+        "sensor.charger_26177600003_voltage": "27.749",
+        "sensor.charger_26177600003_current": "10.08",
+        "sensor.charger_26177600003_charged": "0.01",
+        "sensor.charger_26177600003_charge_time": "1",
+        "sensor.charger_26177600003_temperature": "20",
+        "sensor.charger_26177600003_error": "0",
+        "binary_sensor.charger_26177600003_charging": "on",
         "sensor.charger_26177600003_nominal_voltage": "24",
         "sensor.charger_26177600003_max_current": "12",
         "sensor.charger_26177600003_charge_current": "10",
@@ -182,8 +195,8 @@ async def test_setup_creates_entities(hass: HomeAssistant) -> None:
         "sensor.charger_26177600003_last_cycle_state": "Absorption charge",
         "sensor.charger_26177600003_last_cycle_voltage": "28.8",
         "sensor.charger_26177600003_last_cycle_current": "1.1",
-        "sensor.charger_26177600003_charger_temperature": "36",
-        "sensor.charger_26177600003_u_pwm": "54",
+        "sensor.charger_26177600003_last_cycle_temperature": "36",
+        "sensor.charger_26177600003_last_cycle_u_pwm": "54",
         "sensor.charger_26177600003_last_cycle_error": "0",
         "binary_sensor.charger_26177600003_last_cycle_completed": "off",
         "binary_sensor.charger_26177600003_last_cycle_deep_discharge": "off",
@@ -195,6 +208,26 @@ async def test_setup_creates_entities(hass: HomeAssistant) -> None:
     history = actual["sensor.charger_26177600003_cycles_started"].attributes["history"]
     assert history[0]["cycle"] == 1 and history[0]["capacity_ah"] == 20
     assert len(history) == 12
+
+    # Next poll: only the live values and the cycle count are read.
+    client.written.clear()
+    client.meas_index = len(client.meas) - 1  # battery disconnected
+    with (
+        patch(
+            "custom_components.ivra_charger.coordinator.bluetooth.async_ble_device_from_address",
+            return_value=BLEDevice(ADDRESS, NAME, None),
+        ),
+        patch(
+            "custom_components.ivra_charger.coordinator.establish_connection",
+            return_value=client,
+        ),
+    ):
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+    assert [d.decode().rstrip("\r") for d in client.written] == ["MEAS:", "NR_CYCLES:"]
+    assert hass.states.get("sensor.charger_26177600003_charge_state").state == "Not charging"
+    assert hass.states.get("binary_sensor.charger_26177600003_charging").state == "off"
+    assert hass.states.get("sensor.charger_26177600003_charged_ah").state == "272"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
 

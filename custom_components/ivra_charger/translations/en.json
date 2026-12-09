@@ -20,11 +20,19 @@
   },
   "entity": {
     "binary_sensor": {
+      "charging": { "name": "Charging" },
       "last_cycle_completed": { "name": "Last cycle completed" },
       "last_cycle_deep_discharge": { "name": "Last cycle deep discharge" },
       "last_cycle_contact_problem": { "name": "Last cycle contact problem" }
     },
     "sensor": {
+      "charge_state": { "name": "Charge state" },
+      "voltage": { "name": "Voltage" },
+      "current": { "name": "Current" },
+      "charged": { "name": "Charged" },
+      "charge_time": { "name": "Charge time" },
+      "temperature": { "name": "Temperature" },
+      "error": { "name": "Error" },
       "nominal_voltage": { "name": "Nominal voltage" },
       "max_current": { "name": "Max. current" },
       "charge_current": { "name": "Charge current" },
@@ -42,8 +50,8 @@
       "last_cycle_state": { "name": "Last cycle state" },
       "last_cycle_voltage": { "name": "Last cycle voltage" },
       "last_cycle_current": { "name": "Last cycle current" },
-      "last_cycle_temperature": { "name": "Charger temperature" },
-      "last_cycle_pwm": { "name": "U-PWM" },
+      "last_cycle_temperature": { "name": "Last cycle temperature" },
+      "last_cycle_pwm": { "name": "Last cycle U-PWM" },
       "last_cycle_error": { "name": "Last cycle error" }
     }
   }

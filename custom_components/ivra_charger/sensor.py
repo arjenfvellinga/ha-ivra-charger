@@ -45,6 +45,18 @@ def _last(attr: str) -> Callable[[ChargerData], Any]:
     return lambda data: getattr(data.last_cycle, attr) if data.last_cycle else None
 
 
+def _live(attr: str) -> Callable[[ChargerData], Any]:
+    """Live value (Realtime tab in the app)."""
+    return lambda data: getattr(data.measurement, attr) if data.measurement else None
+
+
+def _measurement_attrs(data: ChargerData) -> dict[str, Any] | None:
+    if data.measurement is None:
+        return None
+    # Fields 7-14 aren't understood yet (fan voltage and fan RPM are among them).
+    return {"state_code": data.measurement.state_code, "raw": list(data.measurement.raw)}
+
+
 def _curve_attrs(data: ChargerData) -> dict[str, Any] | None:
     if (curve := data.active_curve) is None:
         return None
@@ -63,6 +75,60 @@ def _history_attrs(data: ChargerData) -> dict[str, Any]:
 
 
 SENSORS: tuple[IvraSensorDescription, ...] = (
+    # Realtime
+    IvraSensorDescription(
+        key="charge_state",
+        translation_key="charge_state",
+        value_fn=_live("state"),
+        attrs_fn=_measurement_attrs,
+    ),
+    IvraSensorDescription(
+        key="voltage",
+        translation_key="voltage",
+        device_class=SensorDeviceClass.VOLTAGE,
+        native_unit_of_measurement=UnitOfElectricPotential.VOLT,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        value_fn=_live("voltage"),
+    ),
+    IvraSensorDescription(
+        key="current",
+        translation_key="current",
+        device_class=SensorDeviceClass.CURRENT,
+        native_unit_of_measurement=UnitOfElectricCurrent.AMPERE,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        value_fn=_live("current"),
+    ),
+    IvraSensorDescription(
+        key="charged",
+        translation_key="charged",
+        native_unit_of_measurement=AMPERE_HOURS,
+        # Counts up during a charge and starts at 0 again for the next one.
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        suggested_display_precision=2,
+        value_fn=_live("charged_ah"),
+    ),
+    IvraSensorDescription(
+        key="charge_time",
+        translation_key="charge_time",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        value_fn=_live("charge_time_minutes"),
+    ),
+    IvraSensorDescription(
+        key="temperature",
+        translation_key="temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_live("temperature"),
+    ),
+    IvraSensorDescription(
+        key="error",
+        translation_key="error",
+        value_fn=_live("error"),
+    ),
     # General information
     IvraSensorDescription(
         key="nominal_voltage",

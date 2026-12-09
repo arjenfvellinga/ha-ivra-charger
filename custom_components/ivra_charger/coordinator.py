@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+import time
+
 from bleak.exc import BleakError
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
 
@@ -10,7 +13,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .const import DOMAIN, LOGGER, UPDATE_INTERVAL
+from .const import DOMAIN, FULL_REFRESH_INTERVAL, LOGGER, UPDATE_INTERVAL
 from .protocol import (
     NUS_RX_CHAR_UUID,
     NUS_TX_CHAR_UUID,
@@ -37,6 +40,7 @@ class IvraCoordinator(DataUpdateCoordinator[ChargerData]):
         )
         assert entry.unique_id is not None
         self.address: str = entry.unique_id
+        self._last_full_read = 0.0
 
     async def _async_update_data(self) -> ChargerData:
         ble_device = bluetooth.async_ble_device_from_address(
@@ -62,8 +66,27 @@ class IvraCoordinator(DataUpdateCoordinator[ChargerData]):
             await client.start_notify(
                 NUS_TX_CHAR_UUID, lambda _char, data: session.feed(bytes(data))
             )
-            return await session.read_all()
+            return await self._read(session)
         except (BleakError, TimeoutError, ProtocolError) as err:
             raise UpdateFailed(f"Could not read the charger: {err}") from err
         finally:
             await client.disconnect()
+
+    async def _read(self, session: ChargerSession) -> ChargerData:
+        """Read the live values; re-read everything else only when needed."""
+        measurement = await session.read_measurement()
+        cycle_range = await session.read_cycle_range()
+        previous = self.data
+        if (
+            previous is None
+            or cycle_range != previous.cycle_range
+            or time.monotonic() - self._last_full_read > FULL_REFRESH_INTERVAL.total_seconds()
+        ):
+            data = await session.read_info()
+            data.cycle_range = cycle_range
+            data.cycles = await session.read_cycles(*cycle_range)
+            self._last_full_read = time.monotonic()
+        else:
+            data = replace(previous)
+        data.measurement = measurement
+        return data
