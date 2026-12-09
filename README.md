@@ -79,3 +79,13 @@ pip install pytest-homeassistant-custom-component && pytest          # everythin
 `tests/fixtures/capture.json` holds the commands and notifications from the
 Bluetooth capture of the official app. The tests replay it and check the values
 the app showed.
+
+## Releasing
+
+HACS shows the GitHub release tag as the version. To release:
+
+1. Set `version` in `custom_components/ivra_charger/manifest.json` (e.g. `0.2.0`) and commit.
+2. Tag and push: `git tag v0.2.0 && git push origin main v0.2.0`.
+
+The release workflow checks that the tag matches `manifest.json` and publishes
+the GitHub release with generated notes.
