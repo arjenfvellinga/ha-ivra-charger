@@ -1,0 +1,19 @@
+{
+  "domain": "ivra_charger",
+  "name": "IVRA Charger",
+  "bluetooth": [
+    {
+      "connectable": true,
+      "service_uuid": "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
+    }
+  ],
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": ["bluetooth_adapters"],
+  "documentation": "https://github.com/arjenfvellinga/ha-ivra-charger",
+  "integration_type": "device",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/arjenfvellinga/ha-ivra-charger/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

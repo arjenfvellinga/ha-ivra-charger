@@ -1,0 +1,50 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "description": "Choose the charger to add.",
+        "data": {
+          "address": "Device"
+        }
+      },
+      "bluetooth_confirm": {
+        "description": "Add {name}? Home Assistant only reads data from the charger and never changes its settings."
+      }
+    },
+    "abort": {
+      "already_configured": "This charger is already configured.",
+      "no_devices_found": "No chargers found nearby. Make sure the charger is powered and not connected to the phone app.",
+      "not_supported": "This Bluetooth device is not a supported charger."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "last_cycle_completed": { "name": "Last cycle completed" },
+      "last_cycle_deep_discharge": { "name": "Last cycle deep discharge" },
+      "last_cycle_contact_problem": { "name": "Last cycle contact problem" }
+    },
+    "sensor": {
+      "nominal_voltage": { "name": "Nominal voltage" },
+      "max_current": { "name": "Max. current" },
+      "charge_current": { "name": "Charge current" },
+      "charge_curve": { "name": "Charge curve" },
+      "cable_compensation": { "name": "Cable compensation" },
+      "hours_charging": { "name": "Hours charging" },
+      "cycles_started": { "name": "Cycles started" },
+      "cycles_completed": { "name": "Cycles completed" },
+      "cycles_interrupted": { "name": "Cycles interrupted" },
+      "charged_ah": { "name": "Charged Ah" },
+      "deep_discharges": { "name": "Deep discharges" },
+      "contact_problems": { "name": "Contact problems" },
+      "last_cycle_duration": { "name": "Last cycle time" },
+      "last_cycle_capacity": { "name": "Last cycle capacity" },
+      "last_cycle_state": { "name": "Last cycle state" },
+      "last_cycle_voltage": { "name": "Last cycle voltage" },
+      "last_cycle_current": { "name": "Last cycle current" },
+      "last_cycle_temperature": { "name": "Charger temperature" },
+      "last_cycle_pwm": { "name": "U-PWM" },
+      "last_cycle_error": { "name": "Last cycle error" }
+    }
+  }
+}
